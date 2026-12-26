@@ -1,0 +1,118 @@
+name: Compilar ALIAN_ULTRA.apk (Release Firmada)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-release:
+    name: Build & Verify ALIAN_ULTRA.apk
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Android SDK (API 35)
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar platform android-35 y build-tools 35.0.0
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Configurar Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Configurar firma Release (Secrets de GitHub o keystore RSA 2048)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Usando keystore de Release desde GitHub Secrets"
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+            printf "storeFile=app/release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n" \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > keystore.properties
+          else
+            echo "No hay Secrets configurados; generando keystore RSA 2048 para firma válida e instalable"
+            keytool -genkeypair -v \
+              -keystore app/release.jks \
+              -storepass alianultra2026 \
+              -alias alianultra \
+              -keypass alianultra2026 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=ALIAN ULTRA, OU=Mobile, O=ALIAN ULTRA, L=LatAm, S=NA, C=ES"
+            printf "storeFile=app/release.jks\nstorePassword=alianultra2026\nkeyAlias=alianultra\nkeyPassword=alianultra2026\n" > keystore.properties
+          fi
+
+      - name: Compilar Release APK (ALIAN_ULTRA.apk)
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verificar existencia, firma y manifiesto de ALIAN_ULTRA.apk
+        id: verify_apk
+        run: |
+          APK_PATH="app/build/outputs/apk/release/ALIAN_ULTRA.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            FOUND=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1 || true)
+            if [ -n "$FOUND" ]; then
+              cp "$FOUND" "$APK_PATH"
+            else
+              echo "ERROR: No se encontró ninguna APK en app/build/outputs/apk/release"
+              exit 1
+            fi
+          fi
+
+          SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+          SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
+          echo "$SHA256  ALIAN_ULTRA.apk" > app/build/outputs/apk/release/ALIAN_ULTRA.apk.sha256
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS="$SDK_ROOT/build-tools/35.0.0"
+          echo "=== Verificando firma con apksigner ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK_PATH"
+
+          echo "=== Verificando paquete y permisos con aapt2 ==="
+          "$BUILD_TOOLS/aapt2" dump badging "$APK_PATH" | head -n 25
+
+          {
+            echo "## ALIAN_ULTRA.apk compilada y verificada"
+            echo "- Archivo: \`ALIAN_ULTRA.apk\`"
+            echo "- Tamaño: **$SIZE**"
+            echo "- SHA-256: \`$SHA256\`"
+            echo "- Firma verificada correctamente con \`apksigner verify\`."
+            echo "- Descárgalo abajo en la sección **Artifacts → ALIAN_ULTRA-Release-APK**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir ALIAN_ULTRA.apk como artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALIAN_ULTRA-Release-APK
+          path: |
+            android/app/build/outputs/apk/release/ALIAN_ULTRA.apk
+            android/app/build/outputs/apk/release/ALIAN_ULTRA.apk.sha256
+          if-no-files-found: error
+          retention-days: 30

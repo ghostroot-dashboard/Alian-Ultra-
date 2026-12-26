@@ -1,0 +1,6 @@
+{
+  "name": "ALIAN ULTRA",
+  "description": "Sistema avanzado de sensibilidad X/Y, menú flotante, asistente inteligente LÍA con voz en español y exportador nativo Android (Shizuku / Depuración inalámbrica) para Free Fire.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
